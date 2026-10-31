@@ -119,7 +119,9 @@ fn init_state(app: &AppHandle) -> anyhow::Result<()> {
     let base_dir = base_dir().context("base dir")?;
     let config = parse_config(&base_dir).context("config")?;
     let storage = create_storage(config.storage.clone()).context("storage")?;
+    let input_monitor = idle::Monitor::start().context("input monitor")?;
 
+    app.manage(input_monitor);
     app.manage(storage);
     app.manage(ArcSwap::from_pointee(config));
     Ok(())
