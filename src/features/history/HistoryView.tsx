@@ -1,10 +1,11 @@
-import { Alert, Box, Button, Chip, FormControlLabel, Stack, Switch, TextField } from "@mui/material";
+import { Alert, Box, Button, Chip, FormControlLabel, MenuItem, Stack, Switch, TextField } from "@mui/material";
 import { useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
 import { useUi } from "../../app/store";
 import { ChartContainer } from "../../components/ChartContainer";
 import { IncludeBlacklistedSwitch } from "../../components/IncludeBlacklistedSwitch";
-import { busiestDay, dailyAppStacks } from "../../domain/history";
+import { busiestPeriod, historyPeriods, periodAppStacks } from "../../domain/history";
+import type { HistoryGrouping } from "../../domain/types";
 import { OTHER_LABEL } from "../../lib/appIdentity";
 import { useRangeModel, type RangeModel } from "../../lib/hooks/useRangeModel";
 import { rangeUsageOptions } from "../../lib/hooks/useRangeUsage";
@@ -12,17 +13,17 @@ import { HistoryChart } from "./HistoryChart";
 import { RangeBody } from "./RangeBody";
 import { RangeSummaryTiles } from "./RangeSummaryTiles";
 
-/** How many applications each day breaks out before folding the rest into "Other". */
+/** How many applications each bar breaks out before folding the rest into "Other". */
 const STACK_TOP_N = 5;
 const GAMES_FILTER = "games";
 
 /**
  * UC-05: how computer usage changes over the selected range.
  *
- * Each day is a stacked bar broken down by the busiest applications, and
+ * Each period is a stacked bar broken down by the busiest applications, and
  * clicking a segment focuses the chart and summary tiles on that application.
  * The chip in the card header and clicking the segment again clear it.
- * Double-clicking a column opens that day in the daily view.
+ * Double-clicking opens Daily on the first in-range day of the period.
  */
 export function HistoryView() {
   const range = useUi((state) => state.range);
@@ -30,6 +31,8 @@ export function HistoryView() {
   const setFilteredApp = useUi((state) => state.setOverviewApp);
   const filter = useUi((state) => state.historyFilter);
   const setFilter = useUi((state) => state.setHistoryFilter);
+  const grouping = useUi((state) => state.historyGrouping);
+  const setGrouping = useUi((state) => state.setHistoryGrouping);
   const includeBlacklisted = useUi((state) => state.includeBlacklisted);
   const openDay = useUi((state) => state.openDay);
 
@@ -38,7 +41,7 @@ export function HistoryView() {
   const [filterError, setFilterError] = useState<string>();
   const [applying, setApplying] = useState(false);
   const request = useRef(0);
-  const state = useRangeModel(range, filter, includeBlacklisted);
+  const state = useRangeModel(range, filter, includeBlacklisted, grouping);
   const showingGames = filter.toLowerCase() === GAMES_FILTER && state.filterApplied === true;
   const noMatches = filter !== "" && state.hasActivity && !state.model?.hasData;
 
@@ -49,7 +52,7 @@ export function HistoryView() {
     setFilterError(undefined);
     setApplying(true);
     try {
-      await client.fetchQuery(rangeUsageOptions(range.from, range.to, next, includeBlacklisted));
+      await client.fetchQuery(rangeUsageOptions(range.from, range.to, next, includeBlacklisted, grouping));
       const current = useUi.getState();
       if (id === request.current && current.includeBlacklisted === includeBlacklisted &&
           current.range.from === range.from && current.range.to === range.to) {
@@ -78,6 +81,12 @@ export function HistoryView() {
           }
         />
         <IncludeBlacklistedSwitch />
+        <TextField select size="small" label="Group by" value={grouping} sx={{ minWidth: 110 }}
+          onChange={(event) => setGrouping(event.target.value as HistoryGrouping)}>
+          <MenuItem value="day">Day</MenuItem>
+          <MenuItem value="week">Week</MenuItem>
+          <MenuItem value="month">Month</MenuItem>
+        </TextField>
       </Box>
       {filterError && (
         <Alert severity="warning" sx={{ mx: 1.5 }}>{filterError}</Alert>
@@ -110,9 +119,7 @@ export function HistoryView() {
  * The chart and its summary tiles, sharing one derived stack.
  *
  * A component rather than markup inside the render prop because deriving the
- * stack is a hook. Deriving it once here is also what lets the "Most active
- * day" and "Applications" tiles describe exactly what the chart draws, rather
- * than re-deriving it and risking a second answer.
+ * stack is a hook. The "Most active" and "Applications" tiles read that stack.
  */
 function HistoryBody({
   model,
@@ -131,10 +138,10 @@ function HistoryBody({
   onSelectApp: (app: string | null) => void;
   onOpenDay: (ms: number) => void;
 }) {
-  const stacks = useMemo(
-    () => dailyAppStacks(model.rows, model.range.from, model.range.to, STACK_TOP_N, filteredApp),
-    [model.rows, model.range.from, model.range.to, filteredApp],
-  );
+  const periods = useMemo(() => historyPeriods(model.range.from, model.range.to, model.grouping),
+    [model.range, model.grouping]);
+  const stacks = useMemo(() => periodAppStacks(model.apps, periods, STACK_TOP_N, filteredApp),
+    [model.apps, periods, filteredApp]);
 
   // The chart's segment count, minus the "Other" roll-up — which stands for
   // several applications and so is not one of them.
@@ -145,7 +152,7 @@ function HistoryBody({
 
   // `stacks.totals` is the whole range unfiltered, or the selected
   // application's own series when filtered — so this follows the focus.
-  const busiest = useMemo(() => busiestDay(stacks.days, stacks.totals), [stacks]);
+  const busiest = useMemo(() => busiestPeriod(stacks), [stacks]);
 
   return (
     <Stack spacing={1.5} sx={{ height: "100%", minHeight: 0, p: 1.5 }}>
@@ -175,7 +182,9 @@ function HistoryBody({
         }
       >
         <HistoryChart
+          key={model.grouping}
           stacks={stacks}
+          grouping={model.grouping}
           mode={model.mode}
           filteredApp={filteredApp}
           onSelectApp={onSelectApp}

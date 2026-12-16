@@ -1,183 +1,75 @@
 import { describe, expect, it } from "vitest";
+import { formatPeriodLabel } from "../../lib/format";
 import { DAY_MS } from "../../lib/time";
-import {
-  busiestDay,
-  dailyAppStacks,
-  focusStats,
-  perAppTotals,
-  perDayTotals,
-} from "../history";
-import type { DailyUsageRow } from "../types";
+import { busiestPeriod, focusStats, historyPeriods, periodAppStacks } from "../history";
+import type { HistoryAppUsage } from "../types";
 
-const HOUR = 3_600_000;
-/** An arbitrary UTC midnight. 20 000 * DAY_MS lands on a Friday. */
-const DAY0 = 20_000 * DAY_MS;
-const IDLE = "idle";
-const A = "C:\\Program Files\\Alpha\\alpha.exe";
-const A_ALT = "\\Device\\HarddiskVolume2\\Other\\alpha.exe";
-const B = "C:\\Program Files\\Beta\\beta.exe";
+describe("historyPeriods", () => {
+  it("starts weeks on Monday and clips both edges inside the selected range", () => {
+    const from = Date.UTC(2026, 11, 31);
+    const secondMonday = Date.UTC(2027, 0, 4);
+    const to = Date.UTC(2027, 0, 6);
+    const periods = historyPeriods(from, to, "week");
 
-function row(dayMs: number, exe: string, durationMs: number, intervalCount = 1): DailyUsageRow {
-  return { dayMs, exe, durationMs, intervalCount };
-}
-
-describe("perDayTotals", () => {
-  it("separates active from idle and gap-fills absent days", () => {
-    const rows = [
-      row(DAY0, A, HOUR),
-      row(DAY0, IDLE, 2 * HOUR),
-      row(DAY0 + 2 * DAY_MS, B, 3 * HOUR),
-    ];
-
-    expect(perDayTotals(rows, DAY0, DAY0 + 3 * DAY_MS)).toEqual([
-      { dayMs: DAY0, activeMs: HOUR, idleMs: 2 * HOUR, trackedMs: 3 * HOUR, intervalCount: 2 },
-      { dayMs: DAY0 + DAY_MS, activeMs: 0, idleMs: 0, trackedMs: 0, intervalCount: 0 },
-      {
-        dayMs: DAY0 + 2 * DAY_MS,
-        activeMs: 3 * HOUR,
-        idleMs: 0,
-        trackedMs: 3 * HOUR,
-        intervalCount: 1,
-      },
+    expect(periods).toEqual([
+      { start: Date.UTC(2026, 11, 28), from, to: secondMonday },
+      { start: secondMonday, from: secondMonday, to },
     ]);
+    expect(formatPeriodLabel(periods[0]!.from, periods[0]!.to))
+      .toBe("Dec 31, 2026 – Jan 3, 2027");
   });
-});
 
-describe("perAppTotals", () => {
-  it("excludes idle, merges by basename, and sorts by active time", () => {
-    const rows = [
-      row(DAY0, A, HOUR),
-      row(DAY0 + DAY_MS, A_ALT, 2 * HOUR),
-      row(DAY0, B, 5 * HOUR),
-      row(DAY0, IDLE, 9 * HOUR),
-    ];
+  it("includes leap day without extending a partial month", () => {
+    const from = Date.UTC(2024, 1, 27);
+    const march = Date.UTC(2024, 2, 1);
+    const to = Date.UTC(2024, 2, 2);
+    const periods = historyPeriods(from, to, "month");
 
-    const totals = perAppTotals(rows);
-
-    expect(totals.map((total) => total.app)).toEqual(["beta.exe", "alpha.exe"]);
-    expect(totals[0]).toMatchObject({ activeMs: 5 * HOUR, activeDays: 1 });
-    // Two paths with the same basename are one application.
-    expect(totals[1]).toMatchObject({ activeMs: 3 * HOUR, activeDays: 2, intervalCount: 2 });
-    expect(totals[1]!.firstDayMs).toBe(DAY0);
-    expect(totals[1]!.lastDayMs).toBe(DAY0 + DAY_MS);
-  });
-});
-
-describe("dailyAppStacks", () => {
-  // The busiest application flips between the two days: beta leads day 0,
-  // alpha leads day 1. Overall alpha 5h, beta 8h.
-  const rows = [
-    row(DAY0, A, HOUR),
-    row(DAY0, B, 5 * HOUR),
-    row(DAY0 + DAY_MS, A, 4 * HOUR),
-    row(DAY0 + DAY_MS, B, 3 * HOUR),
-    row(DAY0, IDLE, 9 * HOUR),
-  ];
-  const range = [DAY0, DAY0 + 2 * DAY_MS] as const;
-
-  it("picks each day's own busiest applications, not the range's", () => {
-    const stacks = dailyAppStacks(rows, range[0], range[1], 1);
-
-    expect(stacks.days).toEqual([DAY0, DAY0 + DAY_MS]);
-    // Two drawn series from a topN of one — the selection is per day, so the
-    // chart's series count grows with the number of days, not with topN.
-    expect(stacks.series.map((entry) => entry.app)).toEqual([
-      "beta.exe",
-      "alpha.exe",
-      "Other",
+    expect(periods).toEqual([
+      { start: Date.UTC(2024, 1, 1), from, to: march },
+      { start: march, from: march, to },
     ]);
-    // beta is day 0's pick and alpha day 1's; neither is drawn on the other day.
-    expect(stacks.series[0]!.values).toEqual([5 * HOUR, 0]);
-    expect(stacks.series[1]!.values).toEqual([0, 4 * HOUR]);
-    // The hours left on the table fall into that day's Other.
-    expect(stacks.series[2]!.values).toEqual([HOUR, 3 * HOUR]);
-  });
-
-  it("makes each day's stack sum to that day's active time", () => {
-    const stacks = dailyAppStacks(rows, range[0], range[1], 1);
-    expect(stacks.totals).toEqual([6 * HOUR, 7 * HOUR]);
-  });
-
-  it("omits Other when a day has no more than topN applications", () => {
-    const stacks = dailyAppStacks(rows, range[0], range[1], 5);
-    expect(stacks.series.map((entry) => entry.app)).toEqual(["beta.exe", "alpha.exe"]);
-    expect(stacks.totals).toEqual([6 * HOUR, 7 * HOUR]);
-  });
-
-  it("never stacks idle", () => {
-    const stacks = dailyAppStacks(rows, range[0], range[1], 5);
-    expect(stacks.series.some((entry) => entry.app === "Idle")).toBe(false);
-  });
-
-  it("narrows to a single application when filtered", () => {
-    const stacks = dailyAppStacks(rows, range[0], range[1], 1, "alpha.exe");
-    expect(stacks.series).toHaveLength(1);
-    expect(stacks.series[0]!.app).toBe("alpha.exe");
-    expect(stacks.series[0]!.values).toEqual([HOUR, 4 * HOUR]);
-    expect(stacks.totals).toEqual([HOUR, 4 * HOUR]);
-  });
-
-  it("yields an empty stack when the filter matches nothing", () => {
-    const stacks = dailyAppStacks(rows, range[0], range[1], 1, "missing.exe");
-    expect(stacks.totals).toEqual([0, 0]);
+    expect(formatPeriodLabel(from, march)).toBe("Feb 27 – 29, 2024");
+    expect(formatPeriodLabel(march, to)).toBe("Mar 1, 2024");
   });
 });
 
-describe("busiestDay", () => {
-  const days = [DAY0, DAY0 + DAY_MS, DAY0 + 2 * DAY_MS];
+describe("periodAppStacks", () => {
+  const start = Date.UTC(2026, 10, 2);
+  const week = 7 * DAY_MS;
+  const periods = historyPeriods(start, start + 3 * week, "week");
+  const apps: Record<string, HistoryAppUsage> = {
+    "alpha.exe": { activeMs: 5, activeDays: 2, periods: [[start, 1], [start + 2 * week, 4]] },
+    "beta.exe": { activeMs: 8, activeDays: 2, periods: [[start, 5], [start + 2 * week, 3]] },
+  };
 
-  it("returns the largest day with its date", () => {
-    expect(busiestDay(days, [HOUR, 5 * HOUR, 3 * HOUR])).toEqual({
-      dayMs: DAY0 + DAY_MS,
-      activeMs: 5 * HOUR,
-    });
+  it("ranks applications within each period, preserves totals, and fills gaps", () => {
+    const stacks = periodAppStacks(apps, periods, 1, null);
+    expect(stacks.series).toEqual([
+      { app: "beta.exe", values: [5, 0, 0] },
+      { app: "alpha.exe", values: [0, 0, 4] },
+      { app: "Other", values: [1, 0, 3] },
+    ]);
+    expect(stacks.totals).toEqual([6, 0, 7]);
+    expect(busiestPeriod(stacks)).toEqual({ period: periods[2], activeMs: 7 });
+    expect(periodAppStacks(apps, periods, 5, null).series).toHaveLength(2);
   });
 
-  it("ignores zero days and returns null when nothing was active", () => {
-    expect(busiestDay(days, [0, 0, 0])).toBeNull();
-    expect(busiestDay([], [])).toBeNull();
-    expect(busiestDay(days, [0, 2 * HOUR, 0])?.dayMs).toBe(DAY0 + DAY_MS);
+  it("focuses an application across all periods and shares its totals with the tile", () => {
+    const stacks = periodAppStacks(apps, periods, 1, "alpha.exe");
+    expect(stacks.series).toEqual([{ app: "alpha.exe", values: [1, 0, 4] }]);
+    expect(busiestPeriod(stacks)).toEqual({ period: periods[2], activeMs: 4 });
+    expect(busiestPeriod(periodAppStacks(apps, periods, 1, "missing.exe"))).toBeNull();
   });
 
-  it("keeps the earliest day on a tie", () => {
-    expect(busiestDay(days, [HOUR, HOUR, 0])?.dayMs).toBe(DAY0);
+  it("breaks busiest-period ties by the earliest period", () => {
+    expect(busiestPeriod({ periods, series: [], totals: [1, 1, 0] })?.period).toBe(periods[0]);
   });
 });
 
-describe("focusStats", () => {
-  // Four days in range; two of them have activity. alpha 3h over two days,
-  // beta 3h on one day, and an idle block that is nobody's active time.
-  const rows = [
-    row(DAY0, A, HOUR),
-    row(DAY0, B, 3 * HOUR),
-    row(DAY0, IDLE, 9 * HOUR),
-    row(DAY0 + 2 * DAY_MS, A, 2 * HOUR),
-  ];
-  const from = DAY0;
-  const to = DAY0 + 4 * DAY_MS;
-
-  const stats = (app: string | null) =>
-    focusStats(perDayTotals(rows, from, to), perAppTotals(rows), app);
-
-  it("summarises every application when unfiltered", () => {
-    expect(stats(null)).toMatchObject({ activeMs: 6 * HOUR, activeDays: 2, dayCount: 4 });
-    expect(stats(null).perActiveDayMs).toBeCloseTo((6 * HOUR) / 2);
-  });
-
-  it("re-bases every figure on one application when filtered", () => {
-    expect(stats("alpha.exe")).toMatchObject({ activeMs: 3 * HOUR, activeDays: 2, dayCount: 4 });
-    expect(stats("alpha.exe").perActiveDayMs).toBeCloseTo((3 * HOUR) / 2);
-
-    // beta is busy on a single day only, so its average is its whole total.
-    expect(stats("beta.exe")).toMatchObject({ activeMs: 3 * HOUR, activeDays: 1 });
-    expect(stats("beta.exe").perActiveDayMs).toBeCloseTo(3 * HOUR);
-  });
-
-  it("is all zeros for an application with no activity in the range", () => {
-    expect(stats("missing.exe")).toMatchObject({
-      activeMs: 0,
-      activeDays: 0,
-      perActiveDayMs: 0,
-    });
-  });
+it("computes the daily average using the active-day count even for grouped charts", () => {
+  expect(focusStats({ activeMs: 120, activeDays: 3 }, 30))
+    .toEqual({ activeMs: 120, activeDays: 3, dayCount: 30, perActiveDayMs: 40 });
+  expect(focusStats(undefined, 30))
+    .toEqual({ activeMs: 0, activeDays: 0, dayCount: 30, perActiveDayMs: 0 });
 });

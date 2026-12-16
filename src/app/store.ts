@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import type { HistoryGrouping } from "../domain/types";
 import {
   clampRange,
   DAY_MS,
@@ -39,6 +40,7 @@ interface UiState {
    */
   overviewApp: string | null;
   historyFilter: string;
+  historyGrouping: HistoryGrouping;
   includeBlacklisted: boolean;
 
   setActiveView: (view: ViewId) => void;
@@ -57,6 +59,7 @@ interface UiState {
 
   setOverviewApp: (app: string | null) => void;
   setHistoryFilter: (historyFilter: string) => void;
+  setHistoryGrouping: (historyGrouping: HistoryGrouping) => void;
   setIncludeBlacklisted: (includeBlacklisted: boolean) => void;
 }
 
@@ -81,6 +84,7 @@ export const useUi = create<UiState>()(
       rangePreset: "30d",
       overviewApp: null,
       historyFilter: "",
+      historyGrouping: "day",
       includeBlacklisted: false,
 
       setActiveView: (activeView) => set({ activeView }),
@@ -123,6 +127,7 @@ export const useUi = create<UiState>()(
 
       setOverviewApp: (overviewApp) => set({ overviewApp }),
       setHistoryFilter: (historyFilter) => set({ historyFilter, overviewApp: null }),
+      setHistoryGrouping: (historyGrouping) => set({ historyGrouping }),
       setIncludeBlacklisted: (includeBlacklisted) => set({ includeBlacklisted, overviewApp: null, selectedApp: null }),
     }),
     {
@@ -137,6 +142,7 @@ export const useUi = create<UiState>()(
         range: state.range,
         rangePreset: state.rangePreset,
         historyFilter: state.historyFilter,
+        historyGrouping: state.historyGrouping,
       }),
       merge: (persisted, current) => {
         const saved = persisted as Partial<UiState> & { gamesOnly?: boolean } | undefined;
@@ -144,6 +150,8 @@ export const useUi = create<UiState>()(
           ...current,
           ...saved,
           historyFilter: saved?.historyFilter ?? (saved?.gamesOnly ? "games" : ""),
+          historyGrouping: saved?.historyGrouping === "week" || saved?.historyGrouping === "month"
+            ? saved.historyGrouping : "day",
           includeBlacklisted: false,
         };
       },

@@ -1,15 +1,16 @@
 import { memo, useMemo } from "react";
 import { KpiRow, StatTile } from "../../components/StatTile";
-import { focusStats, type BusiestDay } from "../../domain/history";
-import { formatDayMedium, formatDuration, formatPercent } from "../../lib/format";
+import { busiestPeriod, focusStats } from "../../domain/history";
+import { formatDuration, formatPercent, formatPeriodLabel } from "../../lib/format";
 import type { RangeModel } from "../../lib/hooks/useRangeModel";
+import { DAY_MS } from "../../lib/time";
 
 /**
  * The range's headline figures, scoped to the current focus.
  *
  * Filtering the chart to one application re-bases every tile on that
  * application — its total, the days it was actually used, the average over
- * those days, and its busiest day — so the numbers and the chart answer the
+ * those days, and its busiest period — so the numbers and the chart answer the
  * same question. Idle is not part of an application, so a filtered view has
  * none in play.
  *
@@ -31,12 +32,14 @@ export const RangeSummaryTiles = memo(function RangeSummaryTiles({
   filtered: boolean;
   /** Distinct applications drawn as segments — excludes the "Other" roll-up. */
   appCount: number;
-  /** The focus's busiest day, or null when nothing was recorded. */
-  busiest: BusiestDay | null;
+  busiest: ReturnType<typeof busiestPeriod>;
 }) {
   const stats = useMemo(
-    () => focusStats(model.dayTotals, model.appTotals, app),
-    [model.dayTotals, model.appTotals, app],
+    () => focusStats(
+      app === null ? model.totals : Object.hasOwn(model.apps, app) ? model.apps[app] : undefined,
+      (model.range.to - model.range.from) / DAY_MS,
+    ),
+    [model.totals, model.apps, model.range, app],
   );
 
   // The range's elapsed wall-clock time. Capped at "now" so an unfinished today
@@ -46,8 +49,8 @@ export const RangeSummaryTiles = memo(function RangeSummaryTiles({
   const timeShare =
     app === null
       ? stats.activeMs / elapsedMs
-      : model.totalActiveMs > 0
-        ? stats.activeMs / model.totalActiveMs
+      : model.totals.activeMs > 0
+        ? stats.activeMs / model.totals.activeMs
         : 0;
   const dayShare = stats.dayCount > 0 ? stats.activeDays / stats.dayCount : 0;
   const timeShareLabel = app === null ? "of the range" : gamesOnly ? "of game activity"
@@ -78,13 +81,13 @@ export const RangeSummaryTiles = memo(function RangeSummaryTiles({
         hint="Total time divided by the days that had activity."
       />
       <StatTile
-        label="Most active day"
+        label={`Most active ${model.grouping}`}
         value={busiest ? formatDuration(busiest.activeMs) : "—"}
-        sub={busiest ? formatDayMedium(busiest.dayMs) : " "}
+        sub={busiest ? formatPeriodLabel(busiest.period.from, busiest.period.to) : " "}
         hint={
           app === null
-            ? "The day with the most active time in the range."
-            : "The day with the most time in this application."
+            ? `The ${model.grouping} with the most active time in the range.`
+            : `The ${model.grouping} with the most time in this application.`
         }
       />
       {app === null && (

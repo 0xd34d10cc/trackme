@@ -27,7 +27,7 @@ mod tracker;
 use config::Config;
 use tracker::Tracker;
 
-use crate::analytics::{DayUsage, RangeUsage, TagFilter};
+use crate::analytics::{DayUsage, HistoryGrouping, RangeUsage, TagFilter};
 use crate::tagger::ActivityTags;
 
 fn create_main_window(app: &AppHandle) {
@@ -165,11 +165,12 @@ async fn select(
 }
 
 #[tauri::command]
-async fn usage_daily(
+async fn history_usage(
     from: i64,
     to: i64,
     filter: Option<String>,
     include_blacklisted: Option<bool>,
+    grouping: HistoryGrouping,
     storage: State<'_, Arc<dyn Storage>>,
 ) -> Result<RangeUsage, String> {
     async {
@@ -181,11 +182,12 @@ async fn usage_daily(
             });
         }
         storage
-            .usage_daily(
+            .history_usage(
                 parse_timestamp(from)?,
                 parse_timestamp(to)?,
                 filter,
                 include_blacklisted.unwrap_or(false),
+                grouping,
             )
             .await
     }
@@ -241,7 +243,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             select,
             active_dates,
-            usage_daily,
+            history_usage,
             get_config,
             set_config,
         ])

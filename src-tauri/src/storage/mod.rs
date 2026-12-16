@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use chrono::{NaiveDate, NaiveDateTime};
 
 use crate::activity::Entry;
-use crate::analytics::{DayUsage, RangeUsage, TagFilter};
+use crate::analytics::{DayUsage, HistoryGrouping, RangeUsage, TagFilter};
 
 pub mod duckdb;
 
@@ -16,12 +16,13 @@ pub trait Storage: Sync + Send + 'static {
         include_blacklisted: bool,
     ) -> anyhow::Result<DayUsage>;
     async fn active_dates(&self) -> anyhow::Result<Vec<NaiveDate>>;
-    async fn usage_daily(
+    async fn history_usage(
         &self,
         from: NaiveDateTime,
         to: NaiveDateTime,
         filter: Option<TagFilter>,
         include_blacklisted: bool,
+        grouping: HistoryGrouping,
     ) -> anyhow::Result<RangeUsage>;
     fn tag_revision(&self) -> &str;
 }

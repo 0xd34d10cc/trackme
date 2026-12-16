@@ -1,24 +1,41 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{bail, ensure, Context};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::activity::Entry;
 use crate::tagger::tag_name;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HistoryGrouping {
+    #[default]
+    Day,
+    Week,
+    Month,
+}
+
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct DailyUsage {
-    pub day_ms: i64,
-    pub exe: String,
-    pub duration_ms: i64,
-    pub interval_count: i64,
+pub struct ActivityTotals {
+    pub active_ms: i64,
+    pub active_days: i64,
+}
+
+#[derive(Default, Serialize)]
+pub struct HistoryAppUsage {
+    #[serde(flatten)]
+    pub totals: ActivityTotals,
+    /// Each pair contains a UTC period start and the recorded duration, in ms.
+    pub periods: Vec<(i64, i64)>,
 }
 
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RangeUsage {
-    pub rows: Vec<DailyUsage>,
+    pub totals: ActivityTotals,
+    pub apps: BTreeMap<String, HistoryAppUsage>,
+    pub has_data: bool,
     pub has_activity: bool,
     pub filter_applied: bool,
 }

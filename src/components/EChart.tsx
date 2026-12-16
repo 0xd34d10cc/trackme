@@ -8,7 +8,7 @@ import {
   TooltipComponent,
 } from "echarts/components";
 import * as echarts from "echarts/core";
-import type { EChartsCoreOption } from "echarts/core";
+import type { EChartsCoreOption, EChartsType } from "echarts/core";
 import { CanvasRenderer } from "echarts/renderers";
 // `esm/core`, not `lib/core`: the latter is CJS and Vite resolves it to a
 // module object rather than the component ("Element type is invalid").
@@ -42,6 +42,7 @@ export function EChart({
   option,
   height,
   onEvents,
+  onChartReady,
   replaceMerge = ["series"],
 }: {
   option: EChartsCoreOption;
@@ -53,6 +54,7 @@ export function EChart({
    * handled inside ECharts so moving the mouse never re-renders the tree.
    */
   onEvents?: Record<string, (params: never) => void>;
+  onChartReady?: (chart: EChartsType) => void;
   /**
    * Components whose arrays are replaced rather than merged.
    *
@@ -100,6 +102,7 @@ export function EChart({
         replaceMerge={replaceMerge}
         lazyUpdate
         onEvents={onEvents}
+        onChartReady={onChartReady}
         style={{ width: "100%", height: "100%" }}
         opts={{ renderer: "canvas" }}
       />

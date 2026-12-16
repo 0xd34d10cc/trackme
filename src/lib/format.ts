@@ -98,3 +98,7 @@ export function formatRangeLabel(from: number, toExclusive: number): string {
   }
   return `${MONTHS[first.getUTCMonth()]} ${first.getUTCDate()} – ${MONTHS[last.getUTCMonth()]} ${last.getUTCDate()}, ${year}`;
 }
+
+export function formatPeriodLabel(from: number, toExclusive: number): string {
+  return toExclusive - from <= DAY ? formatDayMedium(from) : formatRangeLabel(from, toExclusive);
+}

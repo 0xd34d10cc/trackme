@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use duckdb::{params, params_from_iter, types::Value, Connection, OptionalExt};
 
 use crate::activity::{Activity, Entry};
-use crate::analytics::{DailyUsage, DayUsage, RangeUsage, TagFilter};
+use crate::analytics::{ActivityTotals, DayUsage, HistoryGrouping, RangeUsage, TagFilter};
 use crate::tagger::{ActivityTags, TitleNormalizer, BLACKLISTED};
 use chrono::DateTime;
 
@@ -494,17 +494,15 @@ impl Query {
         };
         let sql = format!("create or replace temp table prepared_history as {},
             clipped as (
-                select a.begin_ms - (a.begin_ms % 86400000) as day_ms, a.exe,
+                select epoch_ms(date_trunc('day', epoch_ms(greatest(a.begin_ms, p.from_ms)))) as day_ms, a.exe,
                        {raw_title} as title, {normalized} as normalized_title,
-                       cast(sum(least(a.end_ms, p.to_ms) - greatest(a.begin_ms, p.from_ms)) as bigint) as duration,
-                       count(*) as interval_count
+                       cast(sum(least(a.end_ms, p.to_ms) - greatest(a.begin_ms, p.from_ms)) as bigint) as duration
                 from activities a cross join bounds p where {OVERLAP} group by all
             ), classified as (
-                select a.day_ms, a.exe, {tags} as tags, a.duration, a.interval_count
+                select a.day_ms, a.exe, {tags} as tags, a.duration
                 from clipped a cross join bounds p {joins}
             )
-            select day_ms, exe, tags, cast(sum(duration) as bigint) as duration,
-                   cast(sum(interval_count) as bigint) as interval_count
+            select day_ms, exe, tags, cast(sum(duration) as bigint) as duration
             from classified group by day_ms, exe, tags", self.bounds());
         connection.execute(&sql, params_from_iter(self.params(engine)))?;
         Ok(())
@@ -517,18 +515,30 @@ impl Query {
         engine: &ActivityTags,
     ) -> anyhow::Result<RangeUsage> {
         let source = format!(
-            "{}, rollup as (select begin_ms - (begin_ms % 86400000) as day_ms,
-            exe, duration, 1::bigint as interval_count, tags from tagged)",
+            "{}, rollup as (
+                select epoch_ms(date_trunc('day', epoch_ms(greatest(begin_ms, from_ms)))) as day_ms,
+                       exe, duration, tags from tagged
+            )",
             self.tagged_rows()
         );
-        self.history_from(connection, source, self.params(engine))
+        self.history_from(
+            connection,
+            source,
+            self.params(engine),
+            HistoryGrouping::Day,
+        )
     }
 
-    pub fn prepared_history(&self, connection: &Connection) -> anyhow::Result<RangeUsage> {
+    pub fn prepared_history(
+        &self,
+        connection: &Connection,
+        grouping: HistoryGrouping,
+    ) -> anyhow::Result<RangeUsage> {
         self.history_from(
             connection,
             "with rollup as (select * from prepared_history)".to_owned(),
             Vec::new(),
+            grouping,
         )
     }
 
@@ -537,6 +547,7 @@ impl Query {
         connection: &Connection,
         source: String,
         mut parameters: Vec<Value>,
+        grouping: HistoryGrouping,
     ) -> anyhow::Result<RangeUsage> {
         let visible = if self.include_blacklisted {
             "true"
@@ -549,12 +560,18 @@ impl Query {
         } else {
             "true".to_owned()
         };
+        let period = match grouping {
+            HistoryGrouping::Day => "day_ms",
+            HistoryGrouping::Week => "epoch_ms(date_trunc('week', epoch_ms(day_ms)))",
+            HistoryGrouping::Month => "epoch_ms(date_trunc('month', epoch_ms(day_ms)))",
+        };
         let sql = format!(
             "{}\n{}",
             source,
-            include_str!("usage_daily.sql")
+            include_str!("history_usage.sql")
                 .replace("{visible}", visible)
                 .replace("{condition}", &condition)
+                .replace("{period}", period)
         );
         let mut statement = connection.prepare_cached(&sql)?;
         let mut rows = statement.query(params_from_iter(parameters.iter()))?;
@@ -563,15 +580,31 @@ impl Query {
             ..Default::default()
         };
         while let Some(row) = rows.next()? {
-            if let Some(day_ms) = row.get(0)? {
-                result.rows.push(DailyUsage {
-                    day_ms,
-                    exe: row.get(1)?,
-                    duration_ms: row.get(2)?,
-                    interval_count: row.get(3)?,
-                });
+            if let Some(period_ms) = row.get(0)? {
+                let app = row.get_ref(1)?.as_str()?;
+                let duration = row.get(2)?;
+                if let Some(usage) = result.apps.get_mut(app) {
+                    usage.periods.push((period_ms, duration));
+                } else {
+                    result
+                        .apps
+                        .entry(app.to_owned())
+                        .or_default()
+                        .periods
+                        .push((period_ms, duration));
+                }
             } else {
-                result.has_activity = row.get::<_, i64>(4)? > 0;
+                let totals = ActivityTotals {
+                    active_ms: row.get(2)?,
+                    active_days: row.get(3)?,
+                };
+                if let Some(app) = row.get(1)? {
+                    result.apps.entry(app).or_default().totals = totals;
+                } else {
+                    result.totals = totals;
+                    result.has_data = row.get(4)?;
+                    result.has_activity = row.get(5)?;
+                }
             }
         }
         Ok(result)

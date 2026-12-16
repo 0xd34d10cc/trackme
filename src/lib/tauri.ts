@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { ActivityEntry, DailyUsageRow } from "../domain/types";
-import { MOCK_CONFIG, mockActiveDates, mockSelect, mockUsageDaily } from "./mock";
+import type { ActivityEntry, ActivityTotals, HistoryAppUsage, HistoryGrouping } from "../domain/types";
+import { MOCK_CONFIG, mockActiveDates, mockHistoryUsage, mockSelect } from "./mock";
 
 /** The config JSON shape, mirroring Rust's `Config` (matchers is `flatten`ed). */
 export interface Config {
@@ -17,7 +17,9 @@ export interface DayUsage {
 }
 
 export interface RangeUsage {
-  rows: DailyUsageRow[];
+  totals: ActivityTotals;
+  apps: Record<string, HistoryAppUsage>;
+  hasData: boolean;
   hasActivity: boolean;
   filterApplied: boolean;
 }
@@ -40,17 +42,14 @@ export const api = {
     return invoke<DayUsage>("select", { from, to, includeBlacklisted });
   },
 
-  /**
-   * Per (UTC day, exe) recorded duration over [from, to). Idle is the row with
-   * `exe === "idle"`. One round trip serves a whole range, however long.
-   */
-  async usageDaily(from: number, to: number, filter: string, includeBlacklisted: boolean): Promise<RangeUsage> {
+  async historyUsage(
+    from: number, to: number, filter: string, includeBlacklisted: boolean, grouping: HistoryGrouping,
+  ): Promise<RangeUsage> {
     if (!inTauri()) {
       if (filter) throw new Error("Tag filtering is available in the desktop app.");
-      const rows = mockUsageDaily(from, to);
-      return { rows, hasActivity: rows.length > 0, filterApplied: false };
+      return mockHistoryUsage(from, to, grouping);
     }
-    return invoke<RangeUsage>("usage_daily", { from, to, filter, includeBlacklisted });
+    return invoke<RangeUsage>("history_usage", { from, to, filter, includeBlacklisted, grouping });
   },
 
   /** UTC-midnight epoch ms for every day that has recorded activity. */

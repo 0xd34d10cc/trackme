@@ -1,4 +1,7 @@
-import type { ActivityEntry, DailyUsageRow } from "../domain/types";
+import { periodStart } from "../domain/history";
+import type { ActivityEntry, HistoryGrouping } from "../domain/types";
+import { appName, isIdleExe } from "./appIdentity";
+import type { RangeUsage } from "./tauri";
 import { DAY_MS } from "./time";
 
 /**
@@ -84,6 +87,13 @@ export function mockSelect(from: number, to: number): ActivityEntry[] {
     .sort((a, b) => a[0] - b[0]);
 }
 
+interface MockDayUsage {
+  dayMs: number;
+  exe: string;
+  durationMs: number;
+  intervalCount: number;
+}
+
 /**
  * The range counterpart of `mockSelect`, for the historical views.
  *
@@ -92,8 +102,8 @@ export function mockSelect(from: number, to: number): ActivityEntry[] {
  * range would be both wrong and needlessly slow in the browser dev build. The
  * per-day seed keeps a given date identical across reloads.
  */
-export function mockUsageDaily(from: number, to: number): DailyUsageRow[] {
-  const rows: DailyUsageRow[] = [];
+function mockUsageDaily(from: number, to: number): MockDayUsage[] {
+  const rows: MockDayUsage[] = [];
   const start = from - (from % DAY_MS);
   const workStart = 7 * HOUR;
   const workEnd = 23 * HOUR;
@@ -130,6 +140,34 @@ export function mockUsageDaily(from: number, to: number): DailyUsageRow[] {
   }
 
   return rows;
+}
+
+export function mockHistoryUsage(from: number, to: number, grouping: HistoryGrouping): RangeUsage {
+  const daily = mockUsageDaily(from, to);
+  const byApp = new Map<string, { activeMs: number; days: Set<number>; periods: Map<number, number> }>();
+  const activeDays = new Set<number>();
+  let activeMs = 0;
+  for (const { exe, dayMs, durationMs } of daily) {
+    if (isIdleExe(exe) || durationMs <= 0) continue;
+    const app = appName(exe);
+    const periodMs = periodStart(dayMs, grouping);
+    const total = byApp.get(app) ?? { activeMs: 0, days: new Set<number>(), periods: new Map<number, number>() };
+    total.periods.set(periodMs, (total.periods.get(periodMs) ?? 0) + durationMs);
+    total.activeMs += durationMs;
+    total.days.add(dayMs);
+    byApp.set(app, total);
+    activeMs += durationMs;
+    activeDays.add(dayMs);
+  }
+  return {
+    totals: { activeMs, activeDays: activeDays.size },
+    apps: Object.fromEntries([...byApp].map(([app, total]) => [
+      app, { activeMs: total.activeMs, activeDays: total.days.size, periods: [...total.periods] },
+    ])),
+    hasData: daily.length > 0,
+    hasActivity: daily.length > 0,
+    filterApplied: false,
+  };
 }
 
 export function mockActiveDates(): number[] {

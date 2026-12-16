@@ -10,7 +10,7 @@ use chrono::{DateTime, NaiveDate, NaiveDateTime};
 use duckdb::{params, Connection};
 
 use crate::activity::Entry;
-use crate::analytics::{DayUsage, RangeUsage, TagFilter};
+use crate::analytics::{DayUsage, HistoryGrouping, RangeUsage, TagFilter};
 use crate::game_catalog::{self, GAMES_TAG};
 use crate::tagger::ActivityTags;
 use tagged::{Key, Query};
@@ -143,7 +143,7 @@ impl Storage {
         .await?
     }
 
-    async fn history(&self, query: Query) -> anyhow::Result<RangeUsage> {
+    async fn history(&self, query: Query, grouping: HistoryGrouping) -> anyhow::Result<RangeUsage> {
         let writer = self.writer.clone();
         let reader = self.reader.clone();
         let writes = self.writes.clone();
@@ -167,7 +167,7 @@ impl Storage {
                             || !writes.overlaps_since(prepared.generation, query.from, query.to))
                     {
                         drop(writes);
-                        return query.prepared_history(&reader.connection);
+                        return query.prepared_history(&reader.connection, grouping);
                     }
                 }
                 writes.generation
@@ -182,7 +182,7 @@ impl Storage {
                 generation,
                 prepared_at: Instant::now(),
             });
-            query.prepared_history(&reader.connection)
+            query.prepared_history(&reader.connection, grouping)
         })
         .await?
     }
@@ -263,12 +263,13 @@ impl super::Storage for Storage {
         .await?
     }
 
-    async fn usage_daily(
+    async fn history_usage(
         &self,
         from: NaiveDateTime,
         to: NaiveDateTime,
         filter: Option<TagFilter>,
         include_blacklisted: bool,
+        grouping: HistoryGrouping,
     ) -> anyhow::Result<RangeUsage> {
         if let Some(filter) = &filter {
             for tag in &filter.tags {
@@ -279,13 +280,16 @@ impl super::Storage for Storage {
                 );
             }
         }
-        self.history(Query::new(
-            &self.engine,
-            from.and_utc().timestamp_millis(),
-            to.and_utc().timestamp_millis(),
-            filter,
-            include_blacklisted,
-        ))
+        self.history(
+            Query::new(
+                &self.engine,
+                from.and_utc().timestamp_millis(),
+                to.and_utc().timestamp_millis(),
+                filter,
+                include_blacklisted,
+            ),
+            grouping,
+        )
         .await
     }
 
@@ -304,14 +308,14 @@ mod tests {
         connection: &Connection,
         from: i64,
         to: i64,
-    ) -> anyhow::Result<Vec<DailyUsage>> {
+    ) -> anyhow::Result<Vec<(i64, String, i64)>> {
         let config: Config = serde_json::from_str(r#"{"storage":{}}"#)?;
         let engine = ActivityTags::new(Arc::new(config))?;
-        Ok(Query::new(&engine, from, to, None, true)
-            .history(connection, &engine)?
-            .rows)
+        Ok(period_rows(
+            &Query::new(&engine, from, to, None, true).history(connection, &engine)?,
+        ))
     }
-    use crate::analytics::DailyUsage;
+    use crate::analytics::{ActivityTotals, HistoryGrouping, RangeUsage};
     use duckdb::{params, Connection};
 
     #[test]
@@ -358,11 +362,12 @@ mod tests {
             Arc::new(super::Storage::with_connection(connection, engine.clone()).unwrap());
         let time = |ms| DateTime::from_timestamp_millis(ms).unwrap().naive_utc();
         let started = Instant::now();
-        tauri::async_runtime::block_on(storage.usage_daily(
+        tauri::async_runtime::block_on(storage.history_usage(
             time(0),
             time(370 * DAY),
             TagFilter::parse("project OR productivity").unwrap(),
             false,
+            HistoryGrouping::Day,
         ))
         .unwrap();
         eprintln!(
@@ -400,11 +405,12 @@ mod tests {
             samples[(samples.len() * 95).div_ceil(100) - 1].as_secs_f64() * 1000.0
         };
         for days in [30, 90, 370] {
-            tauri::async_runtime::block_on(storage.usage_daily(
+            tauri::async_runtime::block_on(storage.history_usage(
                 time(0),
                 time(days * DAY),
                 TagFilter::parse("project OR productivity").unwrap(),
                 false,
+                HistoryGrouping::Day,
             ))
             .unwrap();
             let samples = (0..20)
@@ -414,11 +420,12 @@ mod tests {
                         "project OR (productivity AND NOT blacklisted)",
                     ][i % 2];
                     let start = Instant::now();
-                    let result = tauri::async_runtime::block_on(storage.usage_daily(
+                    let result = tauri::async_runtime::block_on(storage.history_usage(
                         time(0),
                         time(days * DAY),
                         TagFilter::parse(filter).unwrap(),
                         false,
+                        HistoryGrouping::Day,
                     ))
                     .unwrap();
                     std::hint::black_box(serde_json::to_vec(&result).unwrap());
@@ -457,13 +464,22 @@ mod tests {
         connection
     }
 
-    fn row(day_ms: i64, exe: &str, duration_ms: i64, interval_count: i64) -> DailyUsage {
-        DailyUsage {
-            day_ms,
-            exe: exe.to_owned(),
-            duration_ms,
-            interval_count,
+    fn row(period_ms: i64, app: &str, duration_ms: i64) -> (i64, String, i64) {
+        (period_ms, app.to_owned(), duration_ms)
+    }
+
+    fn period_rows(result: &RangeUsage) -> Vec<(i64, String, i64)> {
+        let mut rows = Vec::new();
+        for (app, usage) in &result.apps {
+            rows.extend(
+                usage
+                    .periods
+                    .iter()
+                    .map(|&(period, duration)| row(period, app, duration)),
+            );
         }
+        rows.sort_unstable();
+        rows
     }
 
     #[test]
@@ -472,7 +488,7 @@ mod tests {
         let connection = seeded(&[(DAY0 + 8 * HOUR, DAY0 + 14 * HOUR, "a.exe")]);
         assert_eq!(
             query_usage_daily(&connection, DAY0 + 12 * HOUR, DAY0 + DAY).unwrap(),
-            vec![row(DAY0, "a.exe", 2 * HOUR, 1)],
+            vec![row(DAY0, "a.exe", 2 * HOUR)],
         );
     }
 
@@ -481,7 +497,7 @@ mod tests {
         let connection = seeded(&[(DAY0 + 8 * HOUR, DAY0 + 14 * HOUR, "a.exe")]);
         assert_eq!(
             query_usage_daily(&connection, DAY0, DAY0 + 10 * HOUR).unwrap(),
-            vec![row(DAY0, "a.exe", 2 * HOUR, 1)],
+            vec![row(DAY0, "a.exe", 2 * HOUR)],
         );
     }
 
@@ -494,7 +510,7 @@ mod tests {
     }
 
     #[test]
-    fn sums_and_counts_rows_per_exe() {
+    fn sums_rows_per_exe() {
         let connection = seeded(&[
             (DAY0 + HOUR, DAY0 + 2 * HOUR, "b.exe"),
             (DAY0 + 2 * HOUR, DAY0 + 5 * HOUR, "a.exe"),
@@ -502,7 +518,7 @@ mod tests {
         ]);
         assert_eq!(
             query_usage_daily(&connection, DAY0, DAY0 + DAY).unwrap(),
-            vec![row(DAY0, "a.exe", 4 * HOUR, 2), row(DAY0, "b.exe", HOUR, 1),],
+            vec![row(DAY0, "a.exe", 4 * HOUR), row(DAY0, "b.exe", HOUR),],
         );
     }
 
@@ -514,19 +530,160 @@ mod tests {
         ]);
         assert_eq!(
             query_usage_daily(&connection, DAY0, DAY0 + 2 * DAY).unwrap(),
-            vec![
-                row(DAY0, "a.exe", HOUR, 1),
-                row(DAY0 + DAY, "a.exe", 2 * HOUR, 1),
-            ],
+            vec![row(DAY0, "a.exe", HOUR), row(DAY0 + DAY, "a.exe", 2 * HOUR),],
         );
     }
 
     #[test]
-    fn treats_idle_as_an_ordinary_exe() {
+    fn idle_counts_as_recorded_data_but_not_active_time() {
         let connection = seeded(&[(DAY0 + HOUR, DAY0 + 3 * HOUR, "idle")]);
+        let config: Config = serde_json::from_str(r#"{"storage":{}}"#).unwrap();
+        let engine = ActivityTags::new(Arc::new(config)).unwrap();
+        let history = Query::new(&engine, DAY0, DAY0 + DAY, None, false)
+            .history(&connection, &engine)
+            .unwrap();
+        assert!(history.has_data && history.has_activity);
+        assert!(history.apps.is_empty());
+        assert_eq!(history.totals, ActivityTotals::default());
+    }
+
+    #[test]
+    fn groups_the_same_prepared_range_and_counts_distinct_active_days() {
+        use crate::analytics::TagFilter;
+        use crate::storage::Storage as _;
+        use chrono::NaiveDate;
+
+        let date = |year, month, day| {
+            NaiveDate::from_ymd_opt(year, month, day)
+                .unwrap()
+                .and_hms_opt(0, 0, 0)
+                .unwrap()
+        };
+        let ms = |date: chrono::NaiveDateTime| date.and_utc().timestamp_millis();
+        let from = date(2023, 12, 31); // Sunday
+        let to = date(2024, 3, 2); // The opening and closing buckets are partial.
+        let sun = ms(from);
+        let mon = ms(date(2024, 1, 1));
+        let leap = ms(date(2024, 2, 29));
+        let march = ms(date(2024, 3, 1));
+        let connection = seeded(&[
+            (sun - HOUR, sun + HOUR, r"C:\games\play.exe"),
+            (sun + HOUR, sun + 2 * HOUR, "D:/games/play.exe"),
+            (sun + 2 * HOUR, sun + 3 * HOUR, "C:/work/play.exe"),
+            (mon + HOUR, mon + 2 * HOUR, "C:/games/play.exe"),
+            (leap, leap + HOUR, "C:/games/play.exe"),
+            (leap + HOUR, leap + 2 * HOUR, "C:/games/other.exe"),
+            (leap + 2 * HOUR, leap + 3 * HOUR, "idle"),
+            (march + DAY - HOUR, march + DAY + HOUR, "C:/games/play.exe"),
+        ]);
+        let config: Config = serde_json::from_str(
+            r#"{
+            "storage": {},
+            "tagRules":[
+                {"name":"chosen","matcher":"exe contains 'games' or exe contains 'work'"},
+                {"name":"blacklisted","matcher":"exe contains 'work'"}
+            ]
+        }"#,
+        )
+        .unwrap();
+        let storage = super::Storage::with_connection(
+            connection,
+            Arc::new(ActivityTags::new(Arc::new(config)).unwrap()),
+        )
+        .unwrap();
+        let fetch = |grouping, include_blacklisted| {
+            tauri::async_runtime::block_on(storage.history_usage(
+                from,
+                to,
+                TagFilter::parse("chosen").unwrap(),
+                include_blacklisted,
+                grouping,
+            ))
+            .unwrap()
+        };
+
+        let daily = fetch(HistoryGrouping::Day, false);
+        let prepared_at = storage
+            .reader
+            .lock()
+            .unwrap()
+            .prepared
+            .as_ref()
+            .unwrap()
+            .prepared_at;
+        let weekly = fetch(HistoryGrouping::Week, false);
+        let monthly = fetch(HistoryGrouping::Month, false);
         assert_eq!(
-            query_usage_daily(&connection, DAY0, DAY0 + DAY).unwrap(),
-            vec![row(DAY0, "idle", 2 * HOUR, 1)],
+            storage
+                .reader
+                .lock()
+                .unwrap()
+                .prepared
+                .as_ref()
+                .unwrap()
+                .prepared_at,
+            prepared_at
+        );
+
+        assert_eq!(
+            period_rows(&daily),
+            [
+                row(sun, "play.exe", 2 * HOUR),
+                row(mon, "play.exe", HOUR),
+                row(leap, "other.exe", HOUR),
+                row(leap, "play.exe", HOUR),
+                row(march, "play.exe", HOUR),
+            ]
+        );
+        let feb_week = ms(date(2024, 2, 26));
+        assert_eq!(
+            period_rows(&weekly),
+            [
+                row(ms(date(2023, 12, 25)), "play.exe", 2 * HOUR),
+                row(mon, "play.exe", HOUR),
+                row(feb_week, "other.exe", HOUR),
+                row(feb_week, "play.exe", 2 * HOUR),
+            ]
+        );
+        let feb = ms(date(2024, 2, 1));
+        assert_eq!(
+            period_rows(&monthly),
+            [
+                row(ms(date(2023, 12, 1)), "play.exe", 2 * HOUR),
+                row(mon, "play.exe", HOUR),
+                row(feb, "other.exe", HOUR),
+                row(feb, "play.exe", HOUR),
+                row(march, "play.exe", HOUR),
+            ]
+        );
+        for result in [daily, weekly, monthly] {
+            assert!(result.has_data && result.has_activity && result.filter_applied);
+            assert_eq!(
+                result.totals,
+                ActivityTotals {
+                    active_ms: 6 * HOUR,
+                    active_days: 4
+                }
+            );
+            assert_eq!(
+                result.apps["play.exe"].totals,
+                ActivityTotals {
+                    active_ms: 5 * HOUR,
+                    active_days: 4
+                }
+            );
+            assert_eq!(
+                period_rows(&result).iter().map(|row| row.2).sum::<i64>(),
+                result.totals.active_ms
+            );
+        }
+        let included = fetch(HistoryGrouping::Week, true);
+        assert_eq!(
+            included.apps["play.exe"].totals,
+            ActivityTotals {
+                active_ms: 6 * HOUR,
+                active_days: 4
+            }
         );
     }
 
@@ -558,7 +715,7 @@ mod tests {
                 query.history(db, &engine)
             })
             .unwrap();
-        assert_eq!(result.rows, [row(0, "mail.exe", 4_500_000, 4500)]);
+        assert_eq!(period_rows(&result), [row(0, "mail.exe", 4_500_000)]);
         let assigned: i64 = reader
             .query_row("select count(*) from transient_activity_tags", [], |r| {
                 r.get(0)
@@ -622,11 +779,11 @@ mod tests {
             })
             .unwrap();
         assert_eq!(
-            history.rows,
+            period_rows(&history),
             [
-                row(DAY0, "mail.exe", HOUR, 1),
-                row(DAY0, "notes.exe", HOUR, 1),
-                row(DAY0, "video.exe", HOUR, 1)
+                row(DAY0, "mail.exe", HOUR),
+                row(DAY0, "notes.exe", HOUR),
+                row(DAY0, "video.exe", HOUR)
             ]
         );
 
@@ -638,11 +795,8 @@ mod tests {
             })
             .unwrap();
         assert_eq!(
-            history.rows,
-            [
-                row(DAY0, "mail.exe", HOUR, 1),
-                row(DAY0, "notes.exe", HOUR, 1)
-            ]
+            period_rows(&history),
+            [row(DAY0, "mail.exe", HOUR), row(DAY0, "notes.exe", HOUR)]
         );
 
         let exclude_movies = TagFilter::parse("blacklisted and not movies").unwrap();
@@ -653,11 +807,8 @@ mod tests {
             })
             .unwrap();
         assert_eq!(
-            history.rows,
-            [
-                row(DAY0, "hidden.exe", HOUR, 1),
-                row(DAY0, "mail.exe", HOUR, 1)
-            ]
+            period_rows(&history),
+            [row(DAY0, "hidden.exe", HOUR), row(DAY0, "mail.exe", HOUR)]
         );
     }
 
@@ -747,15 +898,16 @@ mod tests {
                     .unwrap();
             }
             let result = storage
-                .usage_daily(
+                .history_usage(
                     time(0),
                     time(5000),
                     crate::analytics::TagFilter::parse("inbox").unwrap(),
                     true,
+                    HistoryGrouping::Day,
                 )
                 .await
                 .unwrap();
-            assert_eq!(result.rows, [row(0, "chat.exe", 4000, 4)]);
+            assert_eq!(period_rows(&result), [row(0, "chat.exe", 4000)]);
             let day = storage.select(time(0), time(4000), false).await.unwrap();
             assert!(day.entries.is_empty());
             assert_eq!(day.hidden_ms, 4000);
@@ -781,15 +933,16 @@ mod tests {
                 .unwrap()
                 .prepared_at = std::time::Instant::now() - std::time::Duration::from_secs(31);
             let refreshed = storage
-                .usage_daily(
+                .history_usage(
                     time(0),
                     time(5000),
                     crate::analytics::TagFilter::parse("inbox").unwrap(),
                     true,
+                    HistoryGrouping::Day,
                 )
                 .await
                 .unwrap();
-            assert_eq!(refreshed.rows, [row(0, "chat.exe", 5000, 5)]);
+            assert_eq!(period_rows(&refreshed), [row(0, "chat.exe", 5000)]);
         });
         let writer = storage.writer.lock().unwrap();
         assert_eq!(

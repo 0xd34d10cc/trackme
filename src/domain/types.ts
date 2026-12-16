@@ -103,3 +103,14 @@ export interface DaySummary {
   /** tracked / window, clamped to 1. */
   coverage: number;
 }
+
+export type HistoryGrouping = "day" | "week" | "month";
+
+export interface ActivityTotals {
+  activeMs: number;
+  activeDays: number;
+}
+
+export interface HistoryAppUsage extends ActivityTotals {
+  periods: [periodMs: number, durationMs: number][];
+}
