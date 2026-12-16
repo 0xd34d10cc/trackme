@@ -38,7 +38,7 @@ CREATE TABLE activities (
     exe varchar,
     title varchar
 );
-INSERT INTO activities
+INSERT INTO activities (begin_ms, end_ms, pid, exe, title)
     SELECT "begin", "end", pid, exe, title FROM src.activities ORDER BY "begin";
 CHECKPOINT;
 """

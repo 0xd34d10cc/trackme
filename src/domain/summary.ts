@@ -11,6 +11,7 @@ export function summarizeDay(
   window: DayWindow,
   visits: readonly Visit[],
   sessions: readonly Session[],
+  hiddenMs = 0,
 ): DaySummary {
   const windowMs = Math.max(0, window.to - window.from);
 
@@ -40,13 +41,15 @@ export function summarizeDay(
   // entries), but clamp anyway so a bad row can't produce a negative
   // "untracked" or a coverage above 100%.
   const boundedTracked = Math.min(trackedMs, windowMs);
+  const boundedHidden = Math.max(0, Math.min(hiddenMs, windowMs - boundedTracked));
 
   return {
     windowMs,
     trackedMs,
     idleMs: Math.min(idleMs, boundedTracked),
     activeMs: Math.max(0, boundedTracked - idleMs),
-    untrackedMs: Math.max(0, windowMs - trackedMs),
+    hiddenMs: boundedHidden,
+    untrackedMs: Math.max(0, windowMs - trackedMs - boundedHidden),
     intervalCount,
     idleIntervalCount,
     totalIntervalCount: intervals.length,

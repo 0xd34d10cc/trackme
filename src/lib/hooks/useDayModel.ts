@@ -56,12 +56,13 @@ function buildDayModel(
   topN: number,
   mode: ColorMode,
   now: number,
+  hiddenMs: number,
 ): DayModel {
   const intervals = parseIntervals(entries, renderWindow);
   const visits = buildVisits(intervals);
   const sessions = buildSessions(intervals);
   const total = totalWindow(renderWindow.from, now);
-  const summary = summarizeDay(intervals, total, visits, sessions);
+  const summary = summarizeDay(intervals, total, visits, sessions, hiddenMs);
   const usages = usageByApp(intervals, visits);
 
   return {
@@ -83,8 +84,8 @@ function buildDayModel(
  * stable for as long as the cache entry is — and independent of `selectedApp`,
  * so selecting an application never re-derives anything.
  */
-export function useDayModel(dayMs: number, topN: number) {
-  const query = useActivities(dayMs);
+export function useDayModel(dayMs: number, topN: number, includeBlacklisted: boolean) {
+  const query = useActivities(dayMs, includeBlacklisted);
   const scheme = useColorScheme();
   const mode: ColorMode = scheme?.mode === "light" ? "light" : "dark";
 
@@ -92,7 +93,7 @@ export function useDayModel(dayMs: number, topN: number) {
     if (!query.data) {
       return null;
     }
-    return buildDayModel(query.data.entries, query.data.window, topN, mode, Date.now());
+    return buildDayModel(query.data.entries, query.data.window, topN, mode, Date.now(), query.data.hiddenMs);
   }, [query.data, topN, mode]);
 
   return {

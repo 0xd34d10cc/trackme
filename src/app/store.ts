@@ -38,6 +38,8 @@ interface UiState {
    * A selection rather than configuration, so it is not persisted.
    */
   overviewApp: string | null;
+  historyFilter: string;
+  includeBlacklisted: boolean;
 
   setActiveView: (view: ViewId) => void;
   setDate: (ms: number) => void;
@@ -54,6 +56,8 @@ interface UiState {
   stepRange: (direction: -1 | 1) => void;
 
   setOverviewApp: (app: string | null) => void;
+  setHistoryFilter: (historyFilter: string) => void;
+  setIncludeBlacklisted: (includeBlacklisted: boolean) => void;
 }
 
 /**
@@ -76,6 +80,8 @@ export const useUi = create<UiState>()(
       range: presetRange("30d"),
       rangePreset: "30d",
       overviewApp: null,
+      historyFilter: "",
+      includeBlacklisted: false,
 
       setActiveView: (activeView) => set({ activeView }),
 
@@ -116,6 +122,8 @@ export const useUi = create<UiState>()(
         }),
 
       setOverviewApp: (overviewApp) => set({ overviewApp }),
+      setHistoryFilter: (historyFilter) => set({ historyFilter, overviewApp: null }),
+      setIncludeBlacklisted: (includeBlacklisted) => set({ includeBlacklisted, overviewApp: null, selectedApp: null }),
     }),
     {
       name: "trackme-ui",
@@ -128,7 +136,17 @@ export const useUi = create<UiState>()(
         topN: state.topN,
         range: state.range,
         rangePreset: state.rangePreset,
+        historyFilter: state.historyFilter,
       }),
+      merge: (persisted, current) => {
+        const saved = persisted as Partial<UiState> & { gamesOnly?: boolean } | undefined;
+        return {
+          ...current,
+          ...saved,
+          historyFilter: saved?.historyFilter ?? (saved?.gamesOnly ? "games" : ""),
+          includeBlacklisted: false,
+        };
+      },
       // A relative preset ("30d") must mean the last 30 days from *today*, not
       // from whenever the app last closed; a custom range is restored as-is.
       // A view id that no longer exists (a removed view) falls back to the

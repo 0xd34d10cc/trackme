@@ -41,10 +41,13 @@ export function SettingsView() {
       </Card>
 
       <Card title="Blacklist">
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
+          Matching activity is recorded and hidden by default in Daily and History.
+        </Typography>
         <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: "wrap" }}>
           {config.blacklist.length === 0 ? (
             <Typography variant="body2" color="text.secondary">
-              Nothing is filtered out.
+              No legacy blacklist tags.
             </Typography>
           ) : (
             config.blacklist.map((tag) => <Chip key={tag} size="small" label={tag} />)
@@ -52,15 +55,15 @@ export function SettingsView() {
         </Stack>
       </Card>
 
-      <Card title="Matchers">
+      <Card title="Tag rules">
         <Stack spacing={0.5}>
-          {config.matchers.length === 0 ? (
+          {config.matchers.length === 0 && !config.tagRules?.length ? (
             <Typography variant="body2" color="text.secondary">
               No matchers defined.
             </Typography>
           ) : (
-            config.matchers.map((matcher) => (
-              <Stack key={matcher.name} direction="row" spacing={1} sx={{ alignItems: "baseline" }}>
+            [...config.matchers, ...(config.tagRules ?? [])].map((matcher, index) => (
+              <Stack key={index} direction="row" spacing={1} sx={{ alignItems: "baseline" }}>
                 <Chip size="small" label={matcher.name} />
                 <Typography variant="body2" color="text.secondary" sx={{ fontFamily: "monospace" }}>
                   {matcher.matcher}
@@ -72,7 +75,7 @@ export function SettingsView() {
       </Card>
 
       <Typography variant="caption" color="text.secondary">
-        Editing settings is not available yet, and changes would not persist across restarts.
+        Edit config.json and restart Trackme to apply changes.
       </Typography>
     </Stack>
   );

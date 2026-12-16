@@ -48,16 +48,19 @@ export const SummaryTiles = memo(function SummaryTiles({
         hint="Away from keyboard for more than 5 minutes."
       />
       <StatTile
-        label="Tracked"
+        label={summary.hiddenMs > 0 ? "Visible tracked" : "Tracked"}
         value={formatDuration(summary.trackedMs)}
         sub={`${formatPercent(summary.coverage)} coverage`}
-        hint="Active plus idle — everything the tracker recorded."
+        hint="Recorded active and idle time shown in this view."
       />
+      {summary.hiddenMs > 0 && (
+        <StatTile label="Hidden time" value={formatDuration(summary.hiddenMs)} />
+      )}
       <StatTile
         label="Untracked"
         value={formatDuration(summary.untrackedMs)}
         sub="not recorded at all"
-        hint="Time with no recorded data. This is not idle — it means the tracker was not running or the activity was filtered out."
+        hint="Time with no recorded activity."
       />
       <StatTile
         label="App switches"

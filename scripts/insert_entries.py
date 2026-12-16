@@ -18,7 +18,7 @@ def main():
         print(i)
         try:
             connection.execute(
-                'insert into activities values (?, ?, ?, ?, ?)',
+                'insert into activities (begin_ms, end_ms, pid, exe, title) values (?, ?, ?, ?, ?)',
                 entry
             )
             connection.commit()

@@ -57,21 +57,22 @@ function buildRangeModel(
 }
 
 /** Fetch and derive a range. Memoised on the query data — stable while cached. */
-export function useRangeModel(range: DayWindow) {
-  const query = useRangeUsage(range.from, range.to);
+export function useRangeModel(range: DayWindow, filter: string, includeBlacklisted: boolean) {
+  const query = useRangeUsage(range.from, range.to, filter, includeBlacklisted);
   const scheme = useColorScheme();
   const mode: ColorMode = scheme?.mode === "light" ? "light" : "dark";
 
-  const { from, to } = range;
   const model = useMemo(() => {
     if (!query.data) {
       return null;
     }
-    return buildRangeModel(query.data, { from, to }, mode);
-  }, [query.data, from, to, mode]);
+    return buildRangeModel(query.data.rows, query.data.range, mode);
+  }, [query.data, mode]);
 
   return {
     model,
+    hasActivity: query.data?.hasActivity ?? false,
+    filterApplied: query.data?.filterApplied,
     isLoading: query.isLoading,
     isFetching: query.isFetching,
     /** True while showing the previous range's data during a transition. */

@@ -1,5 +1,4 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import type { DailyUsageRow } from "../../domain/types";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 import { qk } from "../queryKeys";
 import { api } from "../tauri";
 import { startOfUtcDay } from "../time";
@@ -13,15 +12,24 @@ import { startOfUtcDay } from "../time";
  * cached forever. `to` stays day-aligned (never `Date.now()`), so the query key
  * does not churn while today is open.
  */
-export function useRangeUsage(from: number, to: number) {
+export function rangeUsageOptions(from: number, to: number, filter: string, includeBlacklisted: boolean) {
   const spansToday = to > startOfUtcDay(Date.now());
 
-  return useQuery({
-    queryKey: qk.usageDaily(from, to),
-    queryFn: (): Promise<DailyUsageRow[]> => api.usageDaily(from, to),
+  return queryOptions({
+    queryKey: qk.usageDaily(from, to, filter, includeBlacklisted),
+    queryFn: async () => ({ ...await api.usageDaily(from, to, filter, includeBlacklisted), range: { from, to } }),
     enabled: to > from,
-    staleTime: spansToday ? 30_000 : Infinity,
-    refetchInterval: spansToday ? 60_000 : false,
-    placeholderData: keepPreviousData,
+    staleTime: spansToday ? 30_000 : 60_000,
+    refetchInterval: 60_000,
+    networkMode: "always",
+    retry: false,
+    // Retain the previous range while loading only if its filter still matches.
+    placeholderData: (previous, query) => {
+      return query?.queryKey[3] === filter && query.queryKey[4] === includeBlacklisted ? previous : undefined;
+    },
   });
+}
+
+export function useRangeUsage(from: number, to: number, filter: string, includeBlacklisted: boolean) {
+  return useQuery(rangeUsageOptions(from, to, filter, includeBlacklisted));
 }

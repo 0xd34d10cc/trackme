@@ -1,50 +1,108 @@
-import { Chip, Stack } from "@mui/material";
-import { useMemo } from "react";
+import { Alert, Box, Button, Chip, FormControlLabel, Stack, Switch, TextField } from "@mui/material";
+import { useQueryClient } from "@tanstack/react-query";
+import { useMemo, useRef, useState } from "react";
 import { useUi } from "../../app/store";
 import { ChartContainer } from "../../components/ChartContainer";
+import { IncludeBlacklistedSwitch } from "../../components/IncludeBlacklistedSwitch";
 import { busiestDay, dailyAppStacks } from "../../domain/history";
 import { OTHER_LABEL } from "../../lib/appIdentity";
 import { useRangeModel, type RangeModel } from "../../lib/hooks/useRangeModel";
+import { rangeUsageOptions } from "../../lib/hooks/useRangeUsage";
 import { HistoryChart } from "./HistoryChart";
 import { RangeBody } from "./RangeBody";
 import { RangeSummaryTiles } from "./RangeSummaryTiles";
 
 /** How many applications each day breaks out before folding the rest into "Other". */
 const STACK_TOP_N = 5;
+const GAMES_FILTER = "games";
 
 /**
  * UC-05: how computer usage changes over the selected range.
  *
  * Each day is a stacked bar broken down by the busiest applications, and
- * clicking a segment filters the chart to that one application. The filter is a
- * selection rather than a data window, so the summary tiles stay range-wide;
- * the chip in the card header — and clicking the segment again — clears it.
+ * clicking a segment focuses the chart and summary tiles on that application.
+ * The chip in the card header and clicking the segment again clear it.
  * Double-clicking a column opens that day in the daily view.
  */
 export function HistoryView() {
   const range = useUi((state) => state.range);
   const filteredApp = useUi((state) => state.overviewApp);
   const setFilteredApp = useUi((state) => state.setOverviewApp);
+  const filter = useUi((state) => state.historyFilter);
+  const setFilter = useUi((state) => state.setHistoryFilter);
+  const includeBlacklisted = useUi((state) => state.includeBlacklisted);
   const openDay = useUi((state) => state.openDay);
 
-  const state = useRangeModel(range);
+  const client = useQueryClient();
+  const [draft, setDraft] = useState(filter);
+  const [filterError, setFilterError] = useState<string>();
+  const [applying, setApplying] = useState(false);
+  const request = useRef(0);
+  const state = useRangeModel(range, filter, includeBlacklisted);
+  const showingGames = filter.toLowerCase() === GAMES_FILTER && state.filterApplied === true;
+  const noMatches = filter !== "" && state.hasActivity && !state.model?.hasData;
+
+  async function applyFilter(expression: string) {
+    const next = expression.trim();
+    const id = ++request.current;
+    setDraft(next);
+    setFilterError(undefined);
+    setApplying(true);
+    try {
+      await client.fetchQuery(rangeUsageOptions(range.from, range.to, next, includeBlacklisted));
+      const current = useUi.getState();
+      if (id === request.current && current.includeBlacklisted === includeBlacklisted &&
+          current.range.from === range.from && current.range.to === range.to) {
+        setFilter(next);
+      }
+    } catch (error) {
+      if (id === request.current) setFilterError(error instanceof Error ? error.message : String(error));
+    } finally {
+      if (id === request.current) setApplying(false);
+    }
+  }
 
   return (
-    <RangeBody
-      state={state}
-      emptyTitle="No activity in this range"
-      emptyDescription="Choose another range in the header, or jump to a period with recorded activity."
-    >
-      {(model) => (
-        <HistoryBody
-          model={model}
-          dimmed={state.isPlaceholder}
-          filteredApp={filteredApp}
-          onSelectApp={setFilteredApp}
-          onOpenDay={openDay}
+    <Stack sx={{ height: "100%", minHeight: 0 }}>
+      <Box component="form" onSubmit={(event) => { event.preventDefault(); void applyFilter(draft); }}
+        sx={{ px: 1.5, pt: 0.5, display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap" }}>
+        <TextField size="small" label="Tag filter" value={draft} error={!!filterError}
+          onChange={(event) => setDraft(event.target.value)} placeholder="games AND productivity" />
+        <Button size="small" type="submit" disabled={applying}>{applying ? "Applying…" : "Apply"}</Button>
+        <FormControlLabel
+          sx={{ ml: 0 }}
+          label="Games only"
+          control={
+            <Switch size="small" checked={filter.toLowerCase() === GAMES_FILTER}
+              onChange={(_, checked) => void applyFilter(checked ? GAMES_FILTER : "")} />
+          }
         />
+        <IncludeBlacklistedSwitch />
+      </Box>
+      {filterError && (
+        <Alert severity="warning" sx={{ mx: 1.5 }}>{filterError}</Alert>
       )}
-    </RangeBody>
+      <Box sx={{ flex: "1 1 0", minHeight: 0 }}>
+        <RangeBody
+          state={state}
+          emptyTitle={noMatches ? "No activity matches this filter" : "No visible activity in this range"}
+          emptyDescription={noMatches ? "Change the tag filter or choose another range."
+            : "Choose another range or include blacklisted activity."}
+        >
+          {(currentModel) => (
+            <HistoryBody
+              model={currentModel}
+              dimmed={state.isPlaceholder}
+              filteredApp={filteredApp}
+              gamesOnly={showingGames}
+              filtered={state.filterApplied === true}
+              onSelectApp={setFilteredApp}
+              onOpenDay={openDay}
+            />
+          )}
+        </RangeBody>
+      </Box>
+    </Stack>
   );
 }
 
@@ -60,12 +118,16 @@ function HistoryBody({
   model,
   dimmed,
   filteredApp,
+  gamesOnly,
+  filtered,
   onSelectApp,
   onOpenDay,
 }: {
   model: RangeModel;
   dimmed: boolean;
   filteredApp: string | null;
+  gamesOnly: boolean;
+  filtered: boolean;
   onSelectApp: (app: string | null) => void;
   onOpenDay: (ms: number) => void;
 }) {
@@ -90,6 +152,8 @@ function HistoryBody({
       <RangeSummaryTiles
         model={model}
         app={filteredApp}
+        gamesOnly={gamesOnly}
+        filtered={filtered}
         appCount={appCount}
         busiest={busiest}
       />

@@ -2,6 +2,7 @@ import { Box, Button, FormControlLabel, Stack, Switch, Typography } from "@mui/m
 import { useCallback } from "react";
 import { useUi } from "../../app/store";
 import { ChartContainer } from "../../components/ChartContainer";
+import { IncludeBlacklistedSwitch } from "../../components/IncludeBlacklistedSwitch";
 import { EmptyState, ErrorState, LoadingState } from "../../components/states";
 import { useDayModel } from "../../lib/hooks/useDayModel";
 import { AppBreakdown } from "./AppBreakdown";
@@ -23,8 +24,9 @@ export function DailyView() {
   const setTopN = useUi((state) => state.setTopN);
   const setShowIdle = useUi((state) => state.setShowIdle);
   const goToday = useUi((state) => state.goToday);
+  const includeBlacklisted = useUi((state) => state.includeBlacklisted);
 
-  const { model, isLoading, isPlaceholder, error, refetch } = useDayModel(date, topN);
+  const { model, isLoading, isPlaceholder, error, refetch } = useDayModel(date, topN, includeBlacklisted);
 
   const handleIdleToggle = useCallback(
     (_event: React.ChangeEvent<HTMLInputElement>, checked: boolean) => {
@@ -43,8 +45,8 @@ export function DailyView() {
   } else if (isEmpty) {
     timeline = (
       <EmptyState
-        title="No activity recorded on this date"
-        description="The tracker may not have been running."
+        title={model?.summary.hiddenMs ? "No visible activity on this date" : "No activity recorded on this date"}
+        description={model?.summary.hiddenMs ? "Include blacklisted activity to see the recorded time." : "The tracker may not have been running."}
         action={
           model?.isToday ? undefined : (
             <Button size="small" variant="outlined" onClick={goToday}>
@@ -78,6 +80,7 @@ export function DailyView() {
         flexDirection: "column",
       }}
     >
+      <Box><IncludeBlacklistedSwitch /></Box>
       <SummaryTiles model={model} />
 
       <Box

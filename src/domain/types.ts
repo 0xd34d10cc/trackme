@@ -83,15 +83,14 @@ export interface DailyUsageRow {
 export interface DaySummary {
   /** Length of the totalled window: the whole day, or up to "now" for today. */
   windowMs: number;
-  /** Every recorded interval, idle included. */
+  /** Visible recorded time, including idle. */
   trackedMs: number;
+  /** Recorded time excluded by the blacklist visibility setting. */
+  hiddenMs: number;
   idleMs: number;
   /** tracked − idle. The headline number, and the percentage denominator. */
   activeMs: number;
-  /**
-   * window − tracked. NOT idle: this is time the tracker did not record at all
-   * (app closed, or the activity was blacklisted). Never present it as idle.
-   */
+  /** Time for which the tracker has no record, excluding hidden activity. */
   untrackedMs: number;
   /** Non-idle intervals. */
   intervalCount: number;

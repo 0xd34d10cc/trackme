@@ -1,11 +1,9 @@
--- Half-open overlap against [from_ms, to_ms): a row belongs to the window when
--- it starts before the window ends and ends after the window begins. This
--- captures rows that cross a day boundary (e.g. an overnight idle block written
--- as a single 23:00 -> 08:00 row); callers clip them to the window before
--- summing durations or rendering.
--- ?1 = to_ms, ?2 = from_ms
-select begin_ms, end_ms, pid, exe, title
-from activities
-where begin_ms < ?
-  and end_ms > ?
-order by begin_ms;
+-- Appended after the tag joins and overlap predicate. Only the clipped
+-- duration of hidden activity crosses IPC, in the final summary row.
+, classified as (select *, {hidden} as hidden from tagged)
+select begin_ms, end_ms, pid, exe, title, 0::bigint as hidden_ms
+from classified where not hidden
+union all
+select null, null, null, null, null, cast(coalesce(sum(duration), 0) as bigint)
+from classified where hidden
+order by begin_ms nulls last

@@ -20,11 +20,15 @@ import type { RangeModel } from "../../lib/hooks/useRangeModel";
 export const RangeSummaryTiles = memo(function RangeSummaryTiles({
   model,
   app,
+  gamesOnly,
+  filtered,
   appCount,
   busiest,
 }: {
   model: RangeModel;
   app: string | null;
+  gamesOnly: boolean;
+  filtered: boolean;
   /** Distinct applications drawn as segments — excludes the "Other" roll-up. */
   appCount: number;
   /** The focus's busiest day, or null when nothing was recorded. */
@@ -46,6 +50,8 @@ export const RangeSummaryTiles = memo(function RangeSummaryTiles({
         ? stats.activeMs / model.totalActiveMs
         : 0;
   const dayShare = stats.dayCount > 0 ? stats.activeDays / stats.dayCount : 0;
+  const timeShareLabel = app === null ? "of the range" : gamesOnly ? "of game activity"
+    : filtered ? "of filtered activity" : "of visible activity";
 
   return (
     <KpiRow>
@@ -53,10 +59,10 @@ export const RangeSummaryTiles = memo(function RangeSummaryTiles({
         hero
         label="Active time"
         value={formatDuration(stats.activeMs)}
-        sub={`${formatPercent(timeShare)} ${app === null ? "of the range" : "of all activity"}`}
+        sub={`${formatPercent(timeShare)} ${timeShareLabel}`}
         hint={
           app === null
-            ? "Non-idle recorded time across the range."
+            ? gamesOnly ? "Detected game time across the range." : "Non-idle recorded time across the range."
             : "This application's recorded time across the range."
         }
       />

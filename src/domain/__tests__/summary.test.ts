@@ -41,6 +41,15 @@ describe("summarizeDay", () => {
     expect(summary.trackedMs).toBe(180 * MINUTE);
   });
 
+  it("keeps hidden recorded activity separate from idle and untracked time", () => {
+    const intervals = parseIntervals([minute(0, 60, VSCODE)], FULL_DAY);
+    const result = summarizeDay(intervals, FULL_DAY, [], [], 30 * MINUTE);
+    expect(result.activeMs).toBe(60 * MINUTE);
+    expect(result.hiddenMs).toBe(30 * MINUTE);
+    expect(result.idleMs).toBe(0);
+    expect(result.untrackedMs).toBe(DAY_MS - 90 * MINUTE);
+  });
+
   it("treats unrecorded time as untracked, never as idle", () => {
     const summary = build(rows);
     expect(summary.untrackedMs).toBe(DAY_MS - 180 * MINUTE);

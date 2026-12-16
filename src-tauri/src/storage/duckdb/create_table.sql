@@ -4,5 +4,6 @@ create table if not exists
         end_ms bigint,
         pid bigint,
         exe varchar,
-        title varchar
+        title varchar,
+        normalized_title varchar
     );

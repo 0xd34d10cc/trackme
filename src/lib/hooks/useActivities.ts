@@ -1,7 +1,6 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import type { ActivityEntry } from "../../domain/types";
+import { useQuery } from "@tanstack/react-query";
 import { qk } from "../queryKeys";
-import { api } from "../tauri";
+import { api, type DayUsage } from "../tauri";
 import { dayWindow, startOfUtcDay, type DayWindow } from "../time";
 
 /**
@@ -12,25 +11,24 @@ import { dayWindow, startOfUtcDay, type DayWindow } from "../time";
  * from the store instead, those stale rows would be clipped against the *new*
  * day and briefly render as empty.
  */
-export interface DayActivities {
+export interface DayActivities extends DayUsage {
   window: DayWindow;
-  entries: ActivityEntry[];
 }
 
-export function useActivities(dayMs: number) {
+export function useActivities(dayMs: number, includeBlacklisted: boolean) {
   const window = dayWindow(dayMs);
   const isToday = window.from === startOfUtcDay(Date.now());
 
   return useQuery({
-    queryKey: qk.activities(window.from, window.to),
+    queryKey: qk.activities(window.from, window.to, includeBlacklisted),
     queryFn: async (): Promise<DayActivities> => ({
       window,
-      entries: await api.select(window.from, window.to),
+      ...await api.select(window.from, window.to, includeBlacklisted),
     }),
     // Recorded history never changes, so a past day is fetched once and then
     // read from cache — stepping back onto a visited date costs no IPC at all.
     staleTime: isToday ? 15_000 : Infinity,
     refetchInterval: isToday ? 30_000 : false,
-    placeholderData: keepPreviousData,
+    placeholderData: (previous, query) => query?.queryKey[3] === includeBlacklisted ? previous : undefined,
   });
 }

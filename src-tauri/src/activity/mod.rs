@@ -6,7 +6,7 @@ mod entry;
 mod matcher;
 
 pub use entry::Entry;
-pub use matcher::Matcher;
+pub use matcher::{Matcher, Rule};
 
 type ProcessID = u32;
 

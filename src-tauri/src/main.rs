@@ -18,17 +18,17 @@ use tauri::{AppHandle, Manager, State};
 mod activity;
 mod analytics;
 mod config;
+mod game_catalog;
 mod idle;
 mod storage;
 mod tagger;
 mod tracker;
 
-use config::{Config, StorageDescription};
+use config::Config;
 use tracker::Tracker;
 
-use crate::analytics::DailyUsage;
-
-use crate::activity::Entry as ActivityEntry;
+use crate::analytics::{DayUsage, RangeUsage, TagFilter};
+use crate::tagger::ActivityTags;
 
 fn create_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
@@ -104,32 +104,32 @@ fn parse_config(base_dir: &Path) -> anyhow::Result<Config> {
     Ok(config)
 }
 
-fn create_storage(description: StorageDescription) -> anyhow::Result<Arc<dyn Storage>> {
-    let location = match description.location {
+fn create_storage(config: Arc<Config>) -> anyhow::Result<Arc<dyn Storage>> {
+    let location = match config.storage.location.as_ref() {
         Some(location) => PathBuf::from(location),
         None => base_dir()?.join("data.duckdb"),
     };
 
     use crate::storage::duckdb;
-    let storage = duckdb::Storage::open(location)?;
+    let storage = duckdb::Storage::open(location, Arc::new(ActivityTags::new(config)?))?;
     Ok(Arc::new(storage))
 }
 
 fn init_state(app: &AppHandle) -> anyhow::Result<()> {
     let base_dir = base_dir().context("base dir")?;
-    let config = parse_config(&base_dir).context("config")?;
-    let storage = create_storage(config.storage.clone()).context("storage")?;
+    let config = Arc::new(parse_config(&base_dir).context("config")?);
+    let storage = create_storage(config.clone()).context("storage")?;
     let input_monitor = idle::Monitor::start().context("input monitor")?;
 
     app.manage(input_monitor);
     app.manage(storage);
-    app.manage(ArcSwap::from_pointee(config));
+    app.manage(ArcSwap::from(config));
     Ok(())
 }
 
 async fn run_tracker(handle: AppHandle) -> anyhow::Result<()> {
     let storage = handle.state::<Arc<dyn Storage>>().inner().clone();
-    let mut tracker = Tracker::new(storage, handle)?;
+    let mut tracker = Tracker::new(storage);
     tracker.run().await?;
     Ok(())
 }
@@ -141,53 +141,56 @@ fn parse_timestamp(timestamp: i64) -> anyhow::Result<NaiveDateTime> {
     Ok(time)
 }
 
-async fn do_select(
-    from: i64,
-    to: i64,
-    storage: State<'_, Arc<dyn Storage>>,
-) -> anyhow::Result<Vec<ActivityEntry>> {
-    let from = parse_timestamp(from)?;
-    let to = parse_timestamp(to)?;
-    let entries = storage.select(from, to).await?;
-    Ok(entries)
-}
-
 #[tauri::command]
 async fn select(
     from: i64,
     to: i64,
+    include_blacklisted: Option<bool>,
     storage: State<'_, Arc<dyn Storage>>,
-) -> Result<Vec<ActivityEntry>, String> {
-    match do_select(from, to, storage).await {
-        Ok(entries) => Ok(entries),
-        Err(e) => Err(format!("{}", e)),
+) -> Result<DayUsage, String> {
+    async {
+        if to <= from {
+            return Ok(DayUsage::default());
+        }
+        storage
+            .select(
+                parse_timestamp(from)?,
+                parse_timestamp(to)?,
+                include_blacklisted.unwrap_or(false),
+            )
+            .await
     }
-}
-
-async fn do_usage_daily(
-    from: i64,
-    to: i64,
-    storage: State<'_, Arc<dyn Storage>>,
-) -> anyhow::Result<Vec<DailyUsage>> {
-    // An empty or inverted range has no rows; skip the round trip to DuckDB.
-    if to <= from {
-        return Ok(Vec::new());
-    }
-    let from = parse_timestamp(from)?;
-    let to = parse_timestamp(to)?;
-    storage.usage_daily(from, to).await
+    .await
+    .map_err(|error: anyhow::Error| error.to_string())
 }
 
 #[tauri::command]
 async fn usage_daily(
     from: i64,
     to: i64,
+    filter: Option<String>,
+    include_blacklisted: Option<bool>,
     storage: State<'_, Arc<dyn Storage>>,
-) -> Result<Vec<DailyUsage>, String> {
-    match do_usage_daily(from, to, storage).await {
-        Ok(rows) => Ok(rows),
-        Err(e) => Err(format!("{}", e)),
+) -> Result<RangeUsage, String> {
+    async {
+        let filter = TagFilter::parse(filter.as_deref().unwrap_or(""))?;
+        if to <= from {
+            return Ok(RangeUsage {
+                filter_applied: filter.is_some(),
+                ..Default::default()
+            });
+        }
+        storage
+            .usage_daily(
+                parse_timestamp(from)?,
+                parse_timestamp(to)?,
+                filter,
+                include_blacklisted.unwrap_or(false),
+            )
+            .await
     }
+    .await
+    .map_err(|error: anyhow::Error| error.to_string())
 }
 
 #[tauri::command]
@@ -195,7 +198,12 @@ async fn active_dates(storage: State<'_, Arc<dyn Storage>>) -> Result<Vec<i64>, 
     match storage.active_dates().await {
         Ok(dates) => Ok(dates
             .into_iter()
-            .map(|date| date.and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp_millis())
+            .map(|date| {
+                date.and_hms_opt(0, 0, 0)
+                    .unwrap()
+                    .and_utc()
+                    .timestamp_millis()
+            })
             .collect()),
         Err(e) => Err(dbg!(e.to_string())),
     }
@@ -207,8 +215,18 @@ fn get_config(config: State<'_, ArcSwap<Config>>) -> Arc<Config> {
 }
 
 #[tauri::command]
-fn set_config(new: Config, old: State<'_, ArcSwap<Config>>) {
-    old.swap(Arc::new(new));
+fn set_config(
+    new: Config,
+    old: State<'_, ArcSwap<Config>>,
+    storage: State<'_, Arc<dyn Storage>>,
+) -> Result<(), String> {
+    let new = Arc::new(new);
+    let rules = ActivityTags::new(new.clone()).map_err(|error| error.to_string())?;
+    if rules.revision != storage.tag_revision() {
+        return Err("Restart Trackme to apply changes to tagging rules".to_owned());
+    }
+    old.store(new);
+    Ok(())
 }
 
 fn main() {
