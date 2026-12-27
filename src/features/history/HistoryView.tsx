@@ -4,11 +4,13 @@ import { useMemo, useRef, useState } from "react";
 import { useUi } from "../../app/store";
 import { ChartContainer } from "../../components/ChartContainer";
 import { IncludeBlacklistedSwitch } from "../../components/IncludeBlacklistedSwitch";
+import { historyCsv } from "../../domain/csv";
 import { busiestPeriod, historyPeriods, periodAppStacks } from "../../domain/history";
 import type { HistoryGrouping } from "../../domain/types";
 import { OTHER_LABEL } from "../../lib/appIdentity";
 import { useRangeModel, type RangeModel } from "../../lib/hooks/useRangeModel";
 import { rangeUsageOptions } from "../../lib/hooks/useRangeUsage";
+import { ExportCsvButton } from "../export/ExportCsvButton";
 import { HistoryChart } from "./HistoryChart";
 import { RangeBody } from "./RangeBody";
 import { RangeSummaryTiles } from "./RangeSummaryTiles";
@@ -42,8 +44,10 @@ export function HistoryView() {
   const [applying, setApplying] = useState(false);
   const request = useRef(0);
   const state = useRangeModel(range, filter, includeBlacklisted, grouping);
+  const { model } = state;
+  const exportTotals = filteredApp === null ? model?.totals : model?.apps[filteredApp];
   const showingGames = filter.toLowerCase() === GAMES_FILTER && state.filterApplied === true;
-  const noMatches = filter !== "" && state.hasActivity && !state.model?.hasData;
+  const noMatches = filter !== "" && state.hasActivity && !model?.hasData;
 
   async function applyFilter(expression: string) {
     const next = expression.trim();
@@ -87,6 +91,16 @@ export function HistoryView() {
           <MenuItem value="week">Week</MenuItem>
           <MenuItem value="month">Month</MenuItem>
         </TextField>
+        {model && (
+          <ExportCsvButton
+            range={model.range}
+            grouping={model.grouping}
+            disabled={!!state.error || state.isPlaceholder || applying || !exportTotals?.activeMs}
+            getCsv={() => historyCsv(
+              model.apps, historyPeriods(model.range.from, model.range.to, model.grouping), filteredApp,
+            )}
+          />
+        )}
       </Box>
       {filterError && (
         <Alert severity="warning" sx={{ mx: 1.5 }}>{filterError}</Alert>

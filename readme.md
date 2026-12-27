@@ -31,3 +31,19 @@ Add `tagRules` and optional `historyTitleNormalizers` to `config.json`, then res
 History accepts expressions such as `games AND crpg` and `(games OR productivity) AND NOT movies`. Use double quotes around tag names containing spaces. `NOT` binds before `AND`, and `AND` before `OR`.
 
 **Blacklisted activity is recorded.** Daily and History hide it unless **Include blacklisted** is on. Existing `matchers` and `blacklist` entries still identify the same activities, but newly recorded matches are hidden instead of discarded. Time discarded by earlier versions cannot be recovered.
+
+## CSV export
+
+Choose **Export CSV** in Daily or History to download the loaded data. Both views
+respect **Include blacklisted**. Times are UTC, end times are exclusive and
+durations are in milliseconds.
+
+- **Daily** exports one row per interval clipped to the selected day. The **Idle**
+  switch controls idle rows. The file includes window titles, which can contain
+  private information.
+- **History** exports active time per application and day, week or month. It uses
+  the selected range, applied tag filter and focused application. Applications
+  grouped under “Other” in the chart get individual rows.
+
+The files use UTF-8. An apostrophe prefixes names and titles that look like
+spreadsheet formulas.
