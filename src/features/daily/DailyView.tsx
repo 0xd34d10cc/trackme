@@ -4,7 +4,9 @@ import { useUi } from "../../app/store";
 import { ChartContainer } from "../../components/ChartContainer";
 import { IncludeBlacklistedSwitch } from "../../components/IncludeBlacklistedSwitch";
 import { EmptyState, ErrorState, LoadingState } from "../../components/states";
+import { dailyCsv } from "../../domain/csv";
 import { useDayModel } from "../../lib/hooks/useDayModel";
+import { ExportCsvButton } from "../export/ExportCsvButton";
 import { AppBreakdown } from "./AppBreakdown";
 import { SummaryTiles } from "./SummaryTiles";
 import { TimelineChart } from "./TimelineChart";
@@ -80,7 +82,16 @@ export function DailyView() {
         flexDirection: "column",
       }}
     >
-      <Box><IncludeBlacklistedSwitch /></Box>
+      <Stack direction="row" sx={{ alignItems: "center" }}>
+        <IncludeBlacklistedSwitch />
+        {model && (
+          <ExportCsvButton
+            range={model.renderWindow}
+            disabled={!!error || isPlaceholder || isEmpty || (!showIdle && !model.summary.intervalCount)}
+            getCsv={() => dailyCsv(model.intervals, showIdle)}
+          />
+        )}
+      </Stack>
       <SummaryTiles model={model} />
 
       <Box
